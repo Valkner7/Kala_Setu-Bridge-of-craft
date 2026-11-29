@@ -14,11 +14,11 @@
     const f = $('photo').files[0]; if (!f) return alert('Please choose a photo first.');
     const fd = new FormData(); fd.append('photo', f); fd.append('bg', $('bg').value); busy(e.target, true); e.target.textContent = 'Working…';
     try { const j = await post('/api/enhance', fd, true); S.enh = j; $('imgAfter').src = j.enhanced_url; $('enhOut').classList.remove('hide');
-      $('enhWarn').innerHTML = j.warnings.map(w => `<div class="warnbox">⚠ ${w}</div>`).join('');
+      $('enhWarn').innerHTML = j.warnings.map(w => `<div class="warnbox">${w}</div>`).join('');
       $('enhMetrics').textContent = `Brightness ${j.before.brightness} → ${j.after.brightness} · background ${j.background_removed ? 'removed' : 'kept'}`;
       $('to2').disabled = false;
     } catch (err) { alert(err.message); }
-    busy(e.target, false); e.target.textContent = '✨ Improve photo'; };
+    busy(e.target, false); e.target.textContent = 'Improve photo'; };
   $('to2').onclick = () => show(2); $('skip1').onclick = () => show(2);
 
   // 2 speech + catalog
@@ -35,7 +35,7 @@
   const fill = d => { S.fields = d.fields; S.listing = d.listing;
     FK.forEach(k => $('f_' + k).value = d.fields[k] || ''); $('t_en').value = d.listing.title_en; $('t_hi').value = d.listing.title_hi;
     $('d_en').value = d.listing.desc_en; $('d_hi').value = d.listing.desc_hi;
-    $('missing').innerHTML = d.listing.missing.map(m => `<div class="warnbox">❓ ${m}</div>`).join('');
+    $('missing').innerHTML = d.listing.missing.map(m => `<div class="warnbox">${m}</div>`).join('');
     if (d.fields.material_cost) $('p_mat').value = d.fields.material_cost; if (d.fields.labour_hours) $('p_hrs').value = d.fields.labour_hours;
     if (d.fields.asking_price) S.asking = d.fields.asking_price;
     $('hrsNote').textContent = d.fields.hours_from_days_assumption ? 'Hours were estimated from days at 6 working hours/day. Please correct if needed.' : '';
@@ -46,7 +46,7 @@
   $('btnRegen').onclick = async () => { const fields = {}; FK.forEach(k => fields[k] = $('f_' + k).value);
     try { const d = await post('/api/catalog', {fields, story: $('story').value});
       S.fields = {...S.fields, ...fields}; $('t_en').value = d.listing.title_en; $('t_hi').value = d.listing.title_hi; $('d_en').value = d.listing.desc_en; $('d_hi').value = d.listing.desc_hi;
-      $('missing').innerHTML = d.listing.missing.map(m => `<div class="warnbox">❓ ${m}</div>`).join(''); } catch (err) { alert(err.message); } };
+      $('missing').innerHTML = d.listing.missing.map(m => `<div class="warnbox">${m}</div>`).join(''); } catch (err) { alert(err.message); } };
   $('to3').onclick = () => { FK.forEach(k => S.fields[k] = $('f_' + k).value || null); show(3); };
 
   // 3 price
