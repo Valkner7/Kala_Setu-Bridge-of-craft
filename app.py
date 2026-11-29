@@ -1,9 +1,10 @@
 """KalaSetu - AI-assisted cataloging and market-linkage MVP for artisans (Flask + SQLite)."""
 from __future__ import annotations
-import hmac, json, math, os, re, secrets, uuid
+import hmac, json, math, os, re, secrets, time, unicodedata, uuid
 from datetime import datetime
 from functools import wraps
 from urllib.parse import urlparse
+from werkzeug.security import check_password_hash, generate_password_hash
 from flask import (Flask, abort, flash, g, jsonify, redirect, render_template, request, send_from_directory, session, url_for)
 from db import close_db, get_db, init_db
 from services import cataloger, imaging, lexicon as L, matching, pricing
@@ -18,6 +19,26 @@ UI = {  # minimal bilingual UI (English / Hindi)
     "hi": {"home": "होम", "add": "उत्पाद जोड़ें", "mine": "मेरे उत्पाद", "enq": "पूछताछ", "buyers": "खरीदार खोजें", "channels": "सरकारी / आधिकारिक माध्यम",
            "logout": "साइन आउट", "tagline": "शिल्प से कैटलॉग, कैटलॉग से ग्राहक तक।"},
 }
+
+
+PIN_RE = re.compile(r"[0-9]{4,6}")
+DUMMY_PIN_HASH = generate_password_hash("000000")     # checked for unknown numbers so sign-in takes the same time either way
+LOGIN_MAX_FAILS, LOGIN_WINDOW = 5, 15 * 60            # 5 wrong PINs for one number locks that number for 15 minutes
+
+
+def ascii_digits(v):
+    """Turn Devanagari / Bengali / other Unicode digits into 0-9 (Hindi keyboards often type them)."""
+    out = []
+    for ch in v or "":
+        try:
+            out.append(str(unicodedata.digit(ch)) if ch.isdigit() else ch)
+        except ValueError:
+            out.append(ch)
+    return "".join(out)
+
+
+def clean_phone(v):
+    return re.sub(r"\D", "", ascii_digits(v))[-10:]
 
 
 # ---------------------------------------------------------------------- input validation
@@ -97,7 +118,7 @@ def create_app(test_config: dict | None = None) -> Flask:
     app.config.update(DATABASE=os.path.join(data_dir, "kalasetu.db"), UPLOAD_DIR=os.path.join(data_dir, "uploads"),
                       MAX_CONTENT_LENGTH=12 * 1024 * 1024, ADMIN_KEY=os.environ.get("KALASETU_ADMIN_KEY", ""),
                       SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax",
-                      SESSION_COOKIE_SECURE=bool(os.environ.get("RENDER")))
+                      SESSION_COOKIE_SECURE=bool(os.environ.get("RENDER")), PIN_HASH_METHOD="scrypt")
     os.makedirs(app.config["UPLOAD_DIR"], exist_ok=True)
     if os.environ.get("SECRET_KEY"):
         app.secret_key = os.environ["SECRET_KEY"]
@@ -117,6 +138,29 @@ def create_app(test_config: dict | None = None) -> Flask:
     @app.errorhandler(BadInput)
     def bad_input(e):
         return jsonify(error=str(e)), 400
+
+    @app.before_request
+    def same_origin_only():
+        """CSRF defence: a state-changing request that names another site as its origin is refused.
+        Browsers always send Origin (or at least Referer) on cross-site form posts; curl and tests send neither and pass."""
+        if request.method in ("POST", "PUT", "PATCH", "DELETE"):
+            src = request.headers.get("Origin") or request.headers.get("Referer")
+            if src and urlparse(src).netloc != request.host:
+                abort(403)
+
+    failed_logins: dict[str, list[float]] = {}       # phone -> times of recent wrong PINs (per process; Render runs 1 worker)
+
+    def recent_failures(phone):
+        now = time.time()
+        if len(failed_logins) > 5000:                # keep memory bounded if someone sprays random numbers
+            for k in [k for k, v in failed_logins.items() if not v or now - v[-1] >= LOGIN_WINDOW]:
+                failed_logins.pop(k, None)
+        recent = [t for t in failed_logins.get(phone, []) if now - t < LOGIN_WINDOW]
+        if recent:
+            failed_logins[phone] = recent
+        else:
+            failed_logins.pop(phone, None)
+        return recent
 
     # ---------------------------------------------------------------- helpers
     def admin_ok():
@@ -185,16 +229,21 @@ def create_app(test_config: dict | None = None) -> Flask:
     @app.post("/register")
     def register():
         f = request.form
-        name, phone = f.get("name", "").strip(), re.sub(r"\D", "", f.get("phone", ""))[-10:]
+        name, phone = f.get("name", "").strip(), clean_phone(f.get("phone", ""))
+        pin = ascii_digits(f.get("pin", "")).strip()
         if not name or len(phone) != 10 or not f.get("consent"):
             flash("Please enter your name, a 10-digit mobile number and tick the consent box.")
+            return redirect(url_for("index"))
+        if not PIN_RE.fullmatch(pin):
+            flash("Please choose a PIN of 4 to 6 digits. You will need it to sign in.")
             return redirect(url_for("index"))
         db = get_db()
         if db.execute("SELECT 1 FROM artisans WHERE phone=?", (phone,)).fetchone():
             flash("This number is already registered. Please sign in.")
             return redirect(url_for("index"))
-        cur = db.execute("INSERT INTO artisans(name,phone,language,state,district,craft,group_name,consent) VALUES(?,?,?,?,?,?,?,1)",
-                         (name, phone, f.get("language", "hi-IN"), f.get("state"), f.get("district", "").strip(), f.get("craft"), f.get("group_name", "").strip()))
+        cur = db.execute("INSERT INTO artisans(name,phone,language,state,district,craft,group_name,consent,pin_hash) VALUES(?,?,?,?,?,?,?,1,?)",
+                         (name, phone, f.get("language", "hi-IN"), f.get("state"), f.get("district", "").strip(), f.get("craft"), f.get("group_name", "").strip(),
+                          generate_password_hash(pin, method=app.config["PIN_HASH_METHOD"])))
         db.commit()
         session["aid"] = cur.lastrowid
         log("register")
@@ -202,12 +251,20 @@ def create_app(test_config: dict | None = None) -> Flask:
 
     @app.post("/login")
     def login():
-        # MVP: phone-number sign-in WITHOUT OTP. Production must add OTP (e.g. via a telecom/SMS provider).
-        phone = re.sub(r"\D", "", request.form.get("phone", ""))[-10:]
-        a = get_db().execute("SELECT id FROM artisans WHERE phone=?", (phone,)).fetchone()
-        if not a:
-            flash("Number not found. Please register first.")
+        # Phone number + PIN, with a lockout after repeated wrong PINs. This is NOT OTP verification: anyone who learns both the
+        # number and the PIN can sign in. A production version should confirm the number by OTP through an SMS provider.
+        phone, pin = clean_phone(request.form.get("phone", "")), ascii_digits(request.form.get("pin", "")).strip()
+        if len(recent_failures(phone)) >= LOGIN_MAX_FAILS:
+            flash("Too many wrong attempts. Please wait 15 minutes and try again.")
+            return redirect(url_for("index"))
+        a = get_db().execute("SELECT id, pin_hash FROM artisans WHERE phone=?", (phone,)).fetchone()
+        stored = a["pin_hash"] if a and a["pin_hash"] else None
+        good = check_password_hash(stored or DUMMY_PIN_HASH, pin) and stored is not None
+        if not good:
+            failed_logins.setdefault(phone, []).append(time.time())
+            flash("Mobile number or PIN is not correct. Forgot your PIN? Ask the KalaSetu team to reset it.")
         else:
+            failed_logins.pop(phone, None)
             session["aid"] = a["id"]
         return redirect(url_for("index"))
 
@@ -416,6 +473,21 @@ def create_app(test_config: dict | None = None) -> Flask:
         db = get_db()
         db.execute("UPDATE buyers SET verified=1-verified WHERE id=?", (bid,))
         db.commit()
+        return jsonify(ok=True)
+
+    @app.post("/admin/artisans/reset-pin")
+    def admin_reset_pin():
+        """Set a new PIN for an artisan who forgot it, or who registered before PINs existed. Needs KALASETU_ADMIN_KEY."""
+        if not admin_ok():
+            abort(403)
+        phone, pin = clean_phone(request.form.get("phone", "")), ascii_digits(request.form.get("pin", "")).strip()
+        if not PIN_RE.fullmatch(pin):
+            return jsonify(error="PIN must be 4 to 6 digits."), 400
+        db = get_db()
+        if db.execute("UPDATE artisans SET pin_hash=? WHERE phone=?", (generate_password_hash(pin, method=app.config["PIN_HASH_METHOD"]), phone)).rowcount == 0:
+            abort(404)
+        db.commit()
+        failed_logins.pop(phone, None)
         return jsonify(ok=True)
 
     # ---------------------------------------------------------------- comparables + metrics

@@ -11,15 +11,16 @@ from services import cataloger, matching, pricing
 
 
 def test_register_creates_account_and_signs_in(client):
-    r = client.post("/register", data={"name": "Asha", "phone": "9876543210", "consent": "1", "state": "Punjab", "craft": "pottery"})
+    r = client.post("/register", data={"name": "Asha", "phone": "9876543210", "pin": "4829", "consent": "1", "state": "Punjab", "craft": "pottery"})
     assert r.status_code == 302
     assert client.get("/products").status_code == 200          # login-protected page is now reachable
 
 
 @pytest.mark.parametrize("data", [
-    {"name": "Asha", "phone": "9876543210"},                                 # consent missing
-    {"name": "Asha", "phone": "12345", "consent": "1"},                      # phone too short
-    {"name": "  ", "phone": "9876543210", "consent": "1"},                   # blank name
+    {"name": "Asha", "phone": "9876543210", "pin": "4829"},                  # consent missing
+    {"name": "Asha", "phone": "12345", "pin": "4829", "consent": "1"},       # phone too short
+    {"name": "  ", "phone": "9876543210", "pin": "4829", "consent": "1"},    # blank name
+    {"name": "Asha", "phone": "9876543210", "consent": "1"},                 # no PIN
 ])
 def test_register_validation_rejects_bad_input(client, data):
     client.post("/register", data=data)
@@ -28,15 +29,19 @@ def test_register_validation_rejects_bad_input(client, data):
 
 def test_duplicate_phone_is_rejected(artisan, app):
     other = app.test_client()
-    other.post("/register", data={"name": "Someone Else", "phone": "9876543210", "consent": "1"})
+    other.post("/register", data={"name": "Someone Else", "phone": "9876543210", "pin": "7777", "consent": "1"})
     assert other.get("/products").status_code != 200
 
 
-def test_login_with_known_and_unknown_number(artisan, app):
+def test_login_needs_the_right_number_and_pin(artisan, app):
     c = app.test_client()
-    c.post("/login", data={"phone": "9000000000"})
-    assert c.get("/products").status_code != 200
-    c.post("/login", data={"phone": "9876543210"})
+    for data in ({"phone": "9000000000", "pin": "482913"},      # unknown number
+                 {"phone": "9876543210"},                       # number alone is no longer enough
+                 {"phone": "9876543210", "pin": ""},
+                 {"phone": "9876543210", "pin": "000000"}):     # wrong PIN
+        c.post("/login", data=data)
+        assert c.get("/products").status_code != 200
+    c.post("/login", data={"phone": "9876543210", "pin": "482913"})
     assert c.get("/products").status_code == 200
 
 
