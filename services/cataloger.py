@@ -64,12 +64,40 @@ def _find_item(text: str):
     return None
 
 
+def _first_pos(c: str, words) -> int | None:
+    """Index of the earliest occurrence of any keyword in the clause (same matching rules as _has), or None."""
+    best = None
+    for w in words:
+        if w.isascii() and w.replace(" ", "").replace("-", "").isalnum():
+            m = re.search(r"(?<![a-z])" + re.escape(w) + r"(?![a-z])", c)
+            pos = m.start() if m else -1
+        else:
+            pos = c.find(w)
+        if pos >= 0 and (best is None or pos < best):
+            best = pos
+    return best
+
+
+def _split_cost_price(c: str) -> list[str]:
+    """Speech-to-text usually has no commas, so 'cost 250 rupees and price 700 rupees' arrives as ONE clause.
+    If a clause mentions both a cost word and a price word, cut it where the later of the two starts."""
+    cost, price = _first_pos(c, L.COST_WORDS), _first_pos(c, L.PRICE_WORDS)
+    if cost is None or price is None or cost == price:
+        return [c]
+    cut = max(cost, price)
+    return [c[:cut].strip(), c[cut:].strip()]
+
+
 def _clauses(text: str) -> list[str]:
-    return [c.strip() for c in re.split(r"[,;।\n]|\.(?!\d)", text) if c.strip()]
+    out = []
+    for c in re.split(r"[,;।\n]|\.(?!\d)", text):
+        out.extend(p for p in _split_cost_price(c.strip()) if p)
+    return out
 
 
 def extract(text: str) -> dict:
     t = normalise(text)
+    t = re.sub(r"(?<![a-z])cost price(?![a-z])", "cost", t)      # "cost price 300" means the cost, not the selling price
     item_key = _find_item(t)
     item = L.ITEMS.get(item_key) if item_key else None
     material = _first(t, L.MATERIALS, 2)
