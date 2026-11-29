@@ -124,7 +124,7 @@ def test_no_comparables_gives_cost_only_estimate_with_warning():
 
 
 def test_comparable_percentile_band():
-    comps = [{"price": p, "verified": 0, "is_demo": 0} for p in (100, 200, 300, 400, 500)]
+    comps = [{"price": p, "verified": 1, "is_demo": 0} for p in (100, 200, 300, 400, 500)]   # only verified rows count (B3)
     band = pricing.suggest(10, 1, comps)["comparables"]
     assert (band["low"], band["median"], band["high"], band["n"]) == (200, 300, 400, 5)
 

@@ -1,7 +1,9 @@
 """KalaSetu - AI-assisted cataloging and market-linkage MVP for artisans (Flask + SQLite)."""
 from __future__ import annotations
-import json, math, os, re, secrets, uuid
+import hmac, json, math, os, re, secrets, uuid
+from datetime import datetime
 from functools import wraps
+from urllib.parse import urlparse
 from flask import (Flask, abort, flash, g, jsonify, redirect, render_template, request, send_from_directory, session, url_for)
 from db import close_db, get_db, init_db
 from services import cataloger, imaging, lexicon as L, matching, pricing
@@ -52,6 +54,32 @@ def text(v, label, max_len=300, required=False):
     return v or None
 
 
+def clean_source_url(v, label="Source link"):
+    """Empty is allowed (the row just cannot be verified later). Otherwise it must be a plain http(s) link."""
+    v = text(v, label, 300)
+    if not v:
+        return ""
+    try:
+        u = urlparse(v)
+    except ValueError:
+        u = None
+    if u is None or u.scheme not in ("http", "https") or not u.netloc or re.search(r"\s", v):
+        raise BadInput(f"{label} must be a web link starting with http:// or https://.")
+    return v
+
+
+def clean_date(v, label="Date observed"):
+    """Empty is allowed. Otherwise it must be a real calendar date written YYYY-MM-DD."""
+    v = text(v, label, 20)
+    if not v:
+        return ""
+    try:
+        datetime.strptime(v, "%Y-%m-%d")
+    except ValueError:
+        raise BadInput(f"{label} must be a real date (YYYY-MM-DD).") from None
+    return v
+
+
 def json_body():
     """The JSON request body if it is an object, otherwise an empty dict (a list or garbage must not crash a route)."""
     d = request.get_json(force=True, silent=True)
@@ -91,6 +119,12 @@ def create_app(test_config: dict | None = None) -> Flask:
         return jsonify(error=str(e)), 400
 
     # ---------------------------------------------------------------- helpers
+    def admin_ok():
+        """True only if an admin key is configured AND the posted key matches it (constant-time, any characters)."""
+        want = app.config["ADMIN_KEY"]
+        got = request.form.get("key", "")
+        return bool(want) and hmac.compare_digest(got.encode("utf-8"), want.encode("utf-8"))
+
     def current_artisan():
         if "aid" not in session:
             return None
@@ -248,7 +282,7 @@ def create_app(test_config: dict | None = None) -> Flask:
         overhead = num(d.get("overhead_pct"), "Overhead", 0, 200)
         if mc == 0 and hrs == 0:
             return jsonify(error="Enter material cost and/or hours of work."), 400
-        rows = get_db().execute("SELECT price,verified,is_demo FROM comparables WHERE category=?", (resolve_category(d),)).fetchall()
+        rows = get_db().execute("SELECT price,verified,is_demo FROM comparables WHERE category=? AND (verified=1 OR is_demo=1)", (resolve_category(d),)).fetchall()
         res = pricing.suggest(mc, hrs, [dict(r) for r in rows], labour_rate=rate, margin_pct=margin, overhead_pct=overhead)
         log("price", res["confidence"])
         return jsonify(res)
@@ -377,7 +411,7 @@ def create_app(test_config: dict | None = None) -> Flask:
 
     @app.post("/admin/buyers/<int:bid>/verify")
     def admin_verify(bid):
-        if not app.config["ADMIN_KEY"] or request.form.get("key") != app.config["ADMIN_KEY"]:
+        if not admin_ok():
             abort(403)
         db = get_db()
         db.execute("UPDATE buyers SET verified=1-verified WHERE id=?", (bid,))
@@ -392,17 +426,38 @@ def create_app(test_config: dict | None = None) -> Flask:
         if request.method == "POST":
             f = request.form
             try:
-                price = float(f.get("price", ""))
-            except ValueError:
-                flash("Enter the listed price as a number.")
+                category = f.get("category", "")
+                if category not in L.CATEGORIES:
+                    raise BadInput("Choose a category from the list.")
+                price = num(f.get("price"), "Listed price", 0, 10_000_000)
+                if price is None or price < 1:
+                    raise BadInput("Listed price must be at least ₹1.")
+                desc = text(f.get("description"), "Description", 200) or ""
+                url = clean_source_url(f.get("source_url"))
+                seen = clean_date(f.get("observed_on"))
+            except BadInput as e:
+                flash(str(e))
                 return redirect(url_for("comparables"))
             db.execute("INSERT INTO comparables(category,description,price,source_url,observed_on,verified,is_demo) VALUES(?,?,?,?,?,0,0)",
-                       (f.get("category"), f.get("description", "")[:200], price, f.get("source_url", "")[:300], f.get("observed_on", "")))
+                       (category, desc, price, url, seen))
             db.commit()
-            flash("Added. It counts as UNVERIFIED until the team checks the source link.")
+            flash("Added. It is UNVERIFIED and is not used in pricing until the team checks the source link.")
             return redirect(url_for("comparables"))
         rows = db.execute("SELECT * FROM comparables ORDER BY id DESC LIMIT 100").fetchall()
         return render_template("comparables.html", rows=rows)
+
+    @app.post("/admin/comparables/<int:cid>/verify")
+    def admin_verify_comparable(cid):
+        if not admin_ok():
+            abort(403)
+        db = get_db()
+        row = db.execute("SELECT source_url FROM comparables WHERE id=?", (cid,)).fetchone() or abort(404)
+        want = 0 if request.form.get("verified") == "0" else 1       # verified=0 withdraws a verification
+        if want and not (row["source_url"] or "").strip():
+            return jsonify(error="A comparable needs a source link before it can be verified."), 400
+        db.execute("UPDATE comparables SET verified=? WHERE id=?", (want, cid))
+        db.commit()
+        return jsonify(ok=True, verified=want)
 
     @app.get("/metrics")
     def metrics():
