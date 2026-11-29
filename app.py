@@ -1,6 +1,6 @@
 """KalaSetu - AI-assisted cataloging and market-linkage MVP for artisans (Flask + SQLite)."""
 from __future__ import annotations
-import json, os, re, secrets, uuid
+import json, math, os, re, secrets, uuid
 from functools import wraps
 from flask import (Flask, abort, flash, g, jsonify, redirect, render_template, request, send_from_directory, session, url_for)
 from db import close_db, get_db, init_db
@@ -16,6 +16,50 @@ UI = {  # minimal bilingual UI (English / Hindi)
     "hi": {"home": "होम", "add": "उत्पाद जोड़ें", "mine": "मेरे उत्पाद", "enq": "पूछताछ", "buyers": "खरीदार खोजें", "channels": "सरकारी / आधिकारिक माध्यम",
            "logout": "साइन आउट", "tagline": "शिल्प से कैटलॉग, कैटलॉग से ग्राहक तक।"},
 }
+
+
+# ---------------------------------------------------------------------- input validation
+class BadInput(ValueError):
+    """A request field is missing, the wrong type or out of range. Returned to the caller as a 400 JSON error."""
+
+
+def num(v, label, lo=0.0, hi=10_000_000.0, default=None):
+    """Return v as a finite float within [lo, hi]. Empty/None gives `default`. Raises BadInput otherwise."""
+    if v is None or (isinstance(v, str) and not v.strip()):
+        return default
+    if isinstance(v, bool) or not isinstance(v, (int, float, str)):
+        raise BadInput(f"{label}: please enter a number.")
+    try:
+        x = float(v.replace(",", "").replace("₹", "").strip()) if isinstance(v, str) else float(v)
+    except ValueError:
+        raise BadInput(f"{label}: please enter numbers only.") from None
+    if not math.isfinite(x) or x < lo or x > hi:
+        raise BadInput(f"{label} must be between {lo:g} and {hi:,.0f}.")
+    return x
+
+
+def text(v, label, max_len=300, required=False):
+    """Return v as a stripped string (empty gives None). Raises BadInput for non-text or over-long values."""
+    if v is None:
+        v = ""
+    if not isinstance(v, str):
+        raise BadInput(f"{label} must be text.")
+    v = v.strip()
+    if required and not v:
+        raise BadInput(f"{label} is required.")
+    if len(v) > max_len:
+        raise BadInput(f"{label} is too long (maximum {max_len} characters).")
+    return v or None
+
+
+def json_body():
+    """The JSON request body if it is an object, otherwise an empty dict (a list or garbage must not crash a route)."""
+    d = request.get_json(force=True, silent=True)
+    return d if isinstance(d, dict) else {}
+
+
+CATALOG_TEXT_FIELDS = ("item", "category", "material", "color", "technique", "dimensions")
+CATALOG_NUM_FIELDS = ("material_cost", "asking_price", "labour_hours")
 
 
 def create_app(test_config: dict | None = None) -> Flask:
@@ -42,6 +86,10 @@ def create_app(test_config: dict | None = None) -> Flask:
         seed(app.config["DATABASE"])
     app.teardown_appcontext(close_db)
 
+    @app.errorhandler(BadInput)
+    def bad_input(e):
+        return jsonify(error=str(e)), 400
+
     # ---------------------------------------------------------------- helpers
     def current_artisan():
         if "aid" not in session:
@@ -59,12 +107,13 @@ def create_app(test_config: dict | None = None) -> Flask:
         return wrap
 
     def resolve_category(d, me=None):
-        item = d.get("item")
-        if item in L.ITEMS:
+        item, cat = d.get("item"), d.get("category")
+        if isinstance(item, str) and item in L.ITEMS:
             return L.ITEMS[item][3]
-        if d.get("category") in L.CATEGORIES:
-            return d["category"]
-        return (me or current_artisan() or {})["craft"] if (me or current_artisan()) else None
+        if isinstance(cat, str) and cat in L.CATEGORIES:
+            return cat
+        who = me or current_artisan()
+        return who["craft"] if who else None
 
     def log(kind, detail="", aid=None):
         get_db().execute("INSERT INTO events(artisan_id,kind,detail) VALUES(?,?,?)", (aid or session.get("aid"), kind, detail))
@@ -77,7 +126,11 @@ def create_app(test_config: dict | None = None) -> Flask:
 
     @app.template_filter("inr")
     def inr(v):
-        return "" if v is None else "₹{:,.0f}".format(v)
+        try:
+            x = float(v)
+        except (TypeError, ValueError):
+            return ""
+        return "₹{:,.0f}".format(x) if math.isfinite(x) else ""
 
     # ---------------------------------------------------------------- auth / pages
     @app.get("/")
@@ -161,12 +214,22 @@ def create_app(test_config: dict | None = None) -> Flask:
     @app.post("/api/catalog")
     @login_required
     def api_catalog():
-        d = request.get_json(force=True, silent=True) or {}
-        facts = cataloger.extract(d.get("text", "")) if d.get("text") else {}
-        for k, v in (d.get("fields") or {}).items():
-            if v not in (None, ""):
+        d = json_body()
+        said = text(d.get("text"), "Text", 3000)
+        facts = cataloger.extract(said) if said else {}
+        raw = d.get("fields")
+        if raw is not None and not isinstance(raw, dict):
+            raise BadInput("Fields must be an object.")
+        raw = raw or {}
+        for k in CATALOG_TEXT_FIELDS:                      # unknown field names are ignored on purpose
+            v = text(raw.get(k), k.capitalize(), 200)
+            if v:
                 facts[k] = v
-        facts["story"] = d.get("story", "")
+        for k in CATALOG_NUM_FIELDS:
+            v = num(raw.get(k), k.replace("_", " ").capitalize())
+            if v is not None:
+                facts[k] = v
+        facts["story"] = text(d.get("story"), "Story", 1000) or ""
         me = current_artisan()
         listing = cataloger.build_listing(facts, dict(me))
         if d.get("polish"):
@@ -177,39 +240,54 @@ def create_app(test_config: dict | None = None) -> Flask:
     @app.post("/api/price")
     @login_required
     def api_price():
-        d = request.get_json(force=True, silent=True) or {}
-        try:
-            mc, hrs = float(d.get("material_cost") or 0), float(d.get("labour_hours") or 0)
-        except ValueError:
-            return jsonify(error="Please enter numbers only."), 400
-        if mc < 0 or hrs < 0 or (mc == 0 and hrs == 0):
+        d = json_body()
+        mc = num(d.get("material_cost"), "Material cost", 0, 10_000_000, 0.0)
+        hrs = num(d.get("labour_hours"), "Hours of work", 0, 10_000, 0.0)
+        rate = num(d.get("labour_rate"), "Labour rate", 0, 10_000)
+        margin = num(d.get("margin_pct"), "Profit margin", 0, 500)
+        overhead = num(d.get("overhead_pct"), "Overhead", 0, 200)
+        if mc == 0 and hrs == 0:
             return jsonify(error="Enter material cost and/or hours of work."), 400
         rows = get_db().execute("SELECT price,verified,is_demo FROM comparables WHERE category=?", (resolve_category(d),)).fetchall()
-        res = pricing.suggest(mc, hrs, [dict(r) for r in rows], labour_rate=d.get("labour_rate"), margin_pct=d.get("margin_pct"),
-                              overhead_pct=d.get("overhead_pct"))
+        res = pricing.suggest(mc, hrs, [dict(r) for r in rows], labour_rate=rate, margin_pct=margin, overhead_pct=overhead)
         log("price", res["confidence"])
         return jsonify(res)
 
     @app.post("/api/products")
     @login_required
     def api_publish():
-        d = request.get_json(force=True, silent=True) or {}
+        d = json_body()
         me = current_artisan()
-        if not d.get("title_en") or not d.get("desc_en"):
-            return jsonify(error="Title and description are required."), 400
+        title_en = text(d.get("title_en"), "Title", 200, required=True)
+        desc_en = text(d.get("desc_en"), "Description", 3000, required=True)
+        title_hi = text(d.get("title_hi"), "Hindi title", 200)
+        desc_hi = text(d.get("desc_hi"), "Hindi description", 3000)
+        a = {k: text(d.get(k), k.capitalize(), 200) for k in CATALOG_TEXT_FIELDS}
         for k in ("enhanced_image", "original_image"):
             v = d.get(k) or ""
-            if v and (not re.fullmatch(r"[0-9a-f]{32}_(orig\.\w+|enh\.jpg)", v) or not os.path.exists(os.path.join(app.config["UPLOAD_DIR"], v))):
+            if v and (not isinstance(v, str) or not re.fullmatch(r"[0-9a-f]{32}_(orig\.\w+|enh\.jpg)", v)
+                      or not os.path.exists(os.path.join(app.config["UPLOAD_DIR"], v))):
                 return jsonify(error="Invalid image reference."), 400
-        db = get_db()
         pr = d.get("price") or {}
+        if not isinstance(pr, dict):
+            raise BadInput("Price must be an object.")
+        p_low, p_high = num(pr.get("low"), "Lowest price"), num(pr.get("high"), "Highest price")
+        p_set = num(pr.get("set"), "Price") or None            # 0 or blank means "no price set"
+        p_label, p_conf = text(pr.get("label"), "Price label", 200), text(pr.get("confidence"), "Confidence", 50)
+        secs = num(d.get("session_seconds"), "Session time", 0, 86_400)
+        metrics = d.get("metrics") or {}
+        if not isinstance(metrics, dict):
+            raise BadInput("Metrics must be an object.")
+        metrics_json = json.dumps(metrics)
+        if len(metrics_json) > 5000:
+            raise BadInput("Metrics are too large.")
+        db = get_db()
         cur = db.execute("""INSERT INTO products(artisan_id,title_en,title_hi,desc_en,desc_hi,category,item,material,color,technique,dimensions,
             original_image,enhanced_image,metrics_json,price_low,price_high,price_set,price_label,price_confidence,session_seconds)
             VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-                         (me["id"], d["title_en"], d.get("title_hi"), d["desc_en"], d.get("desc_hi"), resolve_category(d, me), d.get("item"),
-                          d.get("material"), d.get("color"), d.get("technique"), d.get("dimensions"), d.get("original_image"), d.get("enhanced_image"),
-                          json.dumps(d.get("metrics") or {}), pr.get("low"), pr.get("high"), pr.get("set"), pr.get("label"), pr.get("confidence"),
-                          d.get("session_seconds")))
+                         (me["id"], title_en, title_hi, desc_en, desc_hi, resolve_category({"item": a["item"], "category": a["category"]}, me),
+                          a["item"], a["material"], a["color"], a["technique"], a["dimensions"], d.get("original_image") or None,
+                          d.get("enhanced_image") or None, metrics_json, p_low, p_high, p_set, p_label, p_conf, secs))
         db.commit()
         log("publish", str(cur.lastrowid))
         return jsonify(id=cur.lastrowid, url=url_for("product_public", pid=cur.lastrowid))
