@@ -6,6 +6,7 @@
 <div class="grid g2 auth"><form class="card" method="post" action="/register"><h2>Register (free)</h2>
 <label for="r_name">Name</label><input id="r_name" name="name" autocomplete="name" required>
 <label for="r_phone">Mobile number</label><input id="r_phone" name="phone" inputmode="numeric" autocomplete="tel" maxlength="14" required>
+<label for="r_pin">Choose a PIN (4 to 6 digits)</label><input id="r_pin" name="pin" type="password" inputmode="numeric" pattern="[0-9]{4,6}" maxlength="6" autocomplete="new-password" required>
 <label for="r_state">State</label><select id="r_state" name="state">{% for s in states %}<option>{{ s }}</option>{% endfor %}</select>
 <label for="r_district">District / village</label><input id="r_district" name="district">
 <label for="r_craft">Your craft</label><select id="r_craft" name="craft">{% for k,v in CATS.items() %}<option value="{{ k }}">{{ v.en }}</option>{% endfor %}</select>
@@ -13,6 +14,7 @@
 <label for="r_lang">Speaking language</label><select id="r_lang" name="language">{% for k,v in langs.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select>
 <label style="font-weight:400;margin-top:16px"><input type="checkbox" name="consent" value="1"> I agree that my name, craft and location may appear on my public catalogue. My phone number stays private.</label><br>
 <button class="btn big">Register</button></form>
-<form class="card" method="post" action="/login"><h2>Sign in</h2><label for="l_phone">Mobile number</label><input id="l_phone" name="phone" inputmode="numeric" autocomplete="tel" required><br>
+<form class="card" method="post" action="/login"><h2>Sign in</h2><label for="l_phone">Mobile number</label><input id="l_phone" name="phone" inputmode="numeric" autocomplete="tel" required>
+<label for="l_pin">PIN</label><input id="l_pin" name="pin" type="password" inputmode="numeric" pattern="[0-9]{4,6}" maxlength="6" autocomplete="current-password" required><br>
 <button class="btn teal">Sign in</button>
-<p class="muted" style="margin-top:16px">Prototype note: sign-in uses the phone number only. A production version needs OTP verification.</p></form></div>{% endblock %}
+<p class="muted" style="margin-top:16px">Forgot your PIN, or registered before PINs were added? Ask the KalaSetu team to set a new one. Prototype note: a production version should also verify your number by OTP.</p></form></div>{% endblock %}
