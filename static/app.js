@@ -5,15 +5,22 @@
     [...$('steps').children].forEach((el, i) => el.classList.toggle('on', i < n)); window.scrollTo(0, 0); };
   const post = async (url, body, isForm) => {
     const r = await fetch(url, {method: 'POST', headers: isForm ? {} : {'Content-Type': 'application/json'}, body: isForm ? body : JSON.stringify(body)});
-    const j = await r.json(); if (!r.ok) throw new Error(j.error || 'Something went wrong'); return j; };
+    const raw = await r.text(); let j = {}; try { j = JSON.parse(raw); } catch (_) {}     // an error page is HTML, not JSON
+    if (!r.ok) throw new Error(j.error || (r.status === 413 ? 'That file is too large. Please choose a smaller photo.' : 'Something went wrong (error ' + r.status + '). Please try again.'));
+    return j; };
+  // Phone photos can be 10-50 MP. Shrink to 2000 px (all the server uses) in the browser so the upload is small and fast.
+  const shrink = async f => { try { const bmp = await createImageBitmap(f); const k = Math.min(1, 2000 / Math.max(bmp.width, bmp.height));
+      if (k === 1 && f.size < 3e6) return f; const c = document.createElement('canvas'); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+      c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height); const blob = await new Promise(ok => c.toBlob(ok, 'image/jpeg', 0.9));
+      return blob ? new File([blob], 'photo.jpg', {type: 'image/jpeg'}) : f; } catch (_) { return f; } };     // unreadable here (e.g. HEIC): send the original
   const busy = (b, on) => { b.disabled = on; };
 
   // 1 photo
   $('photo').onchange = e => { const f = e.target.files[0]; if (f) { $('imgBefore').src = URL.createObjectURL(f); } };
   $('btnEnh').onclick = async e => {
     const f = $('photo').files[0]; if (!f) return alert('Please choose a photo first.');
-    const fd = new FormData(); fd.append('photo', f); fd.append('bg', $('bg').value); busy(e.target, true); e.target.textContent = 'Working…';
-    try { const j = await post('/api/enhance', fd, true); S.enh = j; $('imgAfter').src = j.enhanced_url; $('enhOut').classList.remove('hide');
+    busy(e.target, true); e.target.textContent = 'Working…';
+    try { const fd = new FormData(); fd.append('photo', await shrink(f)); fd.append('bg', $('bg').value); const j = await post('/api/enhance', fd, true); S.enh = j; $('imgAfter').src = j.enhanced_url; $('enhOut').classList.remove('hide');
       $('enhWarn').innerHTML = j.warnings.map(w => `<div class="warnbox">${w}</div>`).join('');
       $('enhMetrics').textContent = `Brightness ${j.before.brightness} → ${j.after.brightness} · background ${j.background_removed ? 'removed' : 'kept'}`;
       $('to2').disabled = false;
@@ -61,7 +68,12 @@
     } catch (err) { alert(err.message); } busy(e.target, false); };
   $('to4').onclick = () => { if (!$('p_final').value) return alert('Please enter your selling price.');
     if (S.price && Number($('p_final').value) < S.price.cost_floor && !confirm('Your price (' + inr($('p_final').value) + ') is below your cost floor (' + inr(S.price.cost_floor) + '). Continue anyway?')) return;
-    $('summary').innerHTML = `<div class="grid g2"><div>${S.enh ? `<img class="thumb" src="${S.enh.enhanced_url}">` : ''}</div><div><h3>${$('t_en').value}</h3><p>${$('t_hi').value}</p><div class="stat">${inr($('p_final').value)}</div></div></div>`; show(4); };
+    const sum = $('summary'); sum.textContent = '';                        // textContent/DOM calls, never innerHTML, for text the user typed
+    const g = document.createElement('div'); g.className = 'grid g2'; const left = document.createElement('div'), right = document.createElement('div');
+    if (S.enh) { const im = document.createElement('img'); im.className = 'thumb'; im.src = S.enh.enhanced_url; left.appendChild(im); }
+    const h = document.createElement('h3'); h.textContent = $('t_en').value; const pp = document.createElement('p'); pp.textContent = $('t_hi').value;
+    const st = document.createElement('div'); st.className = 'stat'; st.textContent = inr($('p_final').value);
+    right.append(h, pp, st); g.append(left, right); sum.appendChild(g); show(4); };
 
   // 4 publish
   $('btnPub').onclick = async e => { busy(e.target, true);

@@ -4,14 +4,14 @@
 <p class="lead">Speak about your product in your language. KalaSetu cleans the photo, writes a Hindi + English listing, suggests a fair price and shows who may buy.</p>
 <ol class="flow"><li>{{ 'फ़ोटो' if ui=='hi' else 'Photo' }}</li><li>{{ 'बोलकर बताएँ' if ui=='hi' else 'Speak' }}</li><li>{{ 'दाम' if ui=='hi' else 'Price' }}</li><li>{{ 'शेयर करें' if ui=='hi' else 'Share' }}</li></ol></section>
 <div class="grid g2 auth"><form class="card" method="post" action="/register"><h2>Register (free)</h2>
-<label for="r_name">Name</label><input id="r_name" name="name" autocomplete="name" required>
-<label for="r_phone">Mobile number</label><input id="r_phone" name="phone" inputmode="numeric" autocomplete="tel" maxlength="14" required>
+<label for="r_name">Name</label><input id="r_name" name="name" autocomplete="name" value="{{ form.get('name', '') }}" required>
+<label for="r_phone">Mobile number</label><input id="r_phone" name="phone" inputmode="numeric" autocomplete="tel" maxlength="14" value="{{ form.get('phone', '') }}" required>
 <label for="r_pin">Choose a PIN (4 to 6 digits)</label><input id="r_pin" name="pin" type="password" inputmode="numeric" pattern="[0-9]{4,6}" maxlength="6" autocomplete="new-password" required>
-<label for="r_state">State</label><select id="r_state" name="state">{% for s in states %}<option>{{ s }}</option>{% endfor %}</select>
-<label for="r_district">District / village</label><input id="r_district" name="district">
-<label for="r_craft">Your craft</label><select id="r_craft" name="craft">{% for k,v in CATS.items() %}<option value="{{ k }}">{{ v.en }}</option>{% endfor %}</select>
-<label for="r_group">Cooperative / SHG / NGO (optional)</label><input id="r_group" name="group_name">
-<label for="r_lang">Speaking language</label><select id="r_lang" name="language">{% for k,v in langs.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select>
+<label for="r_state">State</label><select id="r_state" name="state">{% for s in states %}<option{% if s == form.get('state') %} selected{% endif %}>{{ s }}</option>{% endfor %}</select>
+<label for="r_district">District / village</label><input id="r_district" name="district" value="{{ form.get('district', '') }}">
+<label for="r_craft">Your craft</label><select id="r_craft" name="craft">{% for k,v in CATS.items() %}<option value="{{ k }}"{% if k == form.get('craft') %} selected{% endif %}>{{ v.en }}</option>{% endfor %}</select>
+<label for="r_group">Cooperative / SHG / NGO (optional)</label><input id="r_group" name="group_name" value="{{ form.get('group_name', '') }}">
+<label for="r_lang">Speaking language</label><select id="r_lang" name="language">{% for k,v in langs.items() %}<option value="{{ k }}"{% if k == form.get('language') %} selected{% endif %}>{{ v }}</option>{% endfor %}</select>
 <label style="font-weight:400;margin-top:16px"><input type="checkbox" name="consent" value="1"> I agree that my name, craft and location may appear on my public catalogue. My phone number stays private.</label><br>
 <button class="btn big">Register</button></form>
 <form class="card" method="post" action="/login"><h2>Sign in</h2><label for="l_phone">Mobile number</label><input id="l_phone" name="phone" inputmode="numeric" autocomplete="tel" required>

@@ -6,7 +6,7 @@ Working MVP built for the AICTE | IBM SkillsBuild Machine Learning & Applied AI 
 ## Run
 ```bash
 pip install -r requirements-dev.txt     # requirements.txt is what the server installs; the -dev file adds pytest
-python seed_demo.py          # optional: DEMO buyers/prices (flagged is_demo, not real data)
+python seed_demo.py          # optional: DEMO buyers/prices and one DEMO artisan with 3 drawn (not real) products; set DEMO_PIN to sign in as 9000000000
 python app.py                # http://localhost:5000   (PORT env var to change)
 python -m pytest -q tests    # full automated test suite
 ```

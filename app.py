@@ -139,6 +139,11 @@ def create_app(test_config: dict | None = None) -> Flask:
     def bad_input(e):
         return jsonify(error=str(e)), 400
 
+    @app.errorhandler(413)
+    def too_large(e):
+        mb = app.config["MAX_CONTENT_LENGTH"] // (1024 * 1024)
+        return jsonify(error=f"That file is too large (the limit is {mb} MB). Please choose a smaller photo."), 413
+
     @app.before_request
     def same_origin_only():
         """CSRF defence: a state-changing request that names another site as its origin is refused.
@@ -215,7 +220,7 @@ def create_app(test_config: dict | None = None) -> Flask:
     def index():
         me = current_artisan()
         if not me:
-            return render_template("index.html", states=STATES, langs=L.SPEECH_LANGS)
+            return render_template("index.html", states=STATES, langs=L.SPEECH_LANGS, form=session.pop("reg_form", {}))
         db = get_db()
         n_p = db.execute("SELECT COUNT(*) FROM products WHERE artisan_id=?", (me["id"],)).fetchone()[0]
         n_e = db.execute("SELECT COUNT(*) FROM enquiries e JOIN products p ON p.id=e.product_id WHERE p.artisan_id=?", (me["id"],)).fetchone()[0]
@@ -231,6 +236,8 @@ def create_app(test_config: dict | None = None) -> Flask:
         f = request.form
         name, phone = f.get("name", "").strip(), clean_phone(f.get("phone", ""))
         pin = ascii_digits(f.get("pin", "")).strip()
+        # keep what was typed (never the PIN) so a validation message does not wipe the whole form
+        session["reg_form"] = {k: f.get(k, "")[:100] for k in ("name", "phone", "state", "district", "craft", "group_name", "language")}
         if not name or len(phone) != 10 or not f.get("consent"):
             flash("Please enter your name, a 10-digit mobile number and tick the consent box.")
             return redirect(url_for("index"))
@@ -245,6 +252,7 @@ def create_app(test_config: dict | None = None) -> Flask:
                          (name, phone, f.get("language", "hi-IN"), f.get("state"), f.get("district", "").strip(), f.get("craft"), f.get("group_name", "").strip(),
                           generate_password_hash(pin, method=app.config["PIN_HASH_METHOD"])))
         db.commit()
+        session.pop("reg_form", None)
         session["aid"] = cur.lastrowid
         log("register")
         return redirect(url_for("index"))

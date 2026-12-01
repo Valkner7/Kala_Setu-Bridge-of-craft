@@ -18,7 +18,10 @@ BG_COLORS = {"white": (255, 255, 255), "ivory": (250, 246, 238)}
 
 
 def load_image(path: str, max_side: int = 2000) -> np.ndarray:
-    img = ImageOps.exif_transpose(Image.open(path)).convert("RGB")
+    img = Image.open(path)
+    if img.format == "JPEG":
+        img.draft("RGB", (max_side, max_side))      # JPEG can be decoded at 1/2, 1/4 or 1/8 size, so a 48 MP phone photo never fills memory
+    img = ImageOps.exif_transpose(img).convert("RGB")
     img.thumbnail((max_side, max_side), Image.LANCZOS)
     return cv2.cvtColor(np.array(img), cv2.COLOR_RGB2BGR)
 
