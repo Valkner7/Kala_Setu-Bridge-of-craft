@@ -29,3 +29,19 @@ def test_tiny_png_with_huge_dimensions_is_refused_before_decoding(tmp_path):
     Image.new("L", (9000, 7000), 200).save(p, "PNG")          # a few KB on disk, 63 million pixels
     with pytest.raises(ValueError):
         imaging.load_image(str(p))
+
+
+def test_png_between_old_and_new_cap_is_refused(tmp_path):
+    """A 6300x6300 PNG (39.7 MP, ~128 KB on disk) used to pass and peak at ~511 MB RAM."""
+    import pytest
+    p = tmp_path / "mid.png"
+    Image.new("L", (6300, 6300), 200).save(p, "PNG")
+    with pytest.raises(ValueError):
+        imaging.load_image(str(p))
+    assert imaging.MAX_PIXELS_OTHER == 16_000_000
+
+
+def test_normal_sized_png_still_loads(tmp_path):
+    p = tmp_path / "ok.png"
+    Image.new("RGB", (3000, 2000), (10, 20, 30)).save(p, "PNG")
+    assert max(imaging.load_image(str(p)).shape[:2]) <= 2000
