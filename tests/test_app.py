@@ -1,6 +1,5 @@
 """KalaSetu automated tests.  Run from the repo root:  python -m pytest -q"""
 import io
-import json
 import os
 
 import pytest

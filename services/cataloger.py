@@ -227,7 +227,6 @@ def build_listing(f: dict, artisan: dict) -> dict:
     place = ", ".join(x for x in [artisan.get("district"), artisan.get("state")] if x)
     item_en = item[0] if item else "handcrafted product"
     item_hi = item[1] if item else "हस्तशिल्प उत्पाद"
-    fem = bool(item and item[2] == "f")
 
     title_en = " ".join(x for x in [(col[0].title() if col else None), (mat[0].title() if mat and mat[0] not in item_en else None),
                                     item_en.title()] if x)

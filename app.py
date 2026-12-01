@@ -5,7 +5,7 @@ from datetime import datetime
 from functools import wraps
 from urllib.parse import urlparse
 from werkzeug.security import check_password_hash, generate_password_hash
-from flask import (Flask, abort, flash, g, jsonify, redirect, render_template, request, send_from_directory, session, url_for)
+from flask import (Flask, abort, flash, jsonify, redirect, render_template, request, send_from_directory, session, url_for)
 from db import close_db, get_db, init_db
 from services import cataloger, imaging, lexicon as L, matching, pricing
 
@@ -133,6 +133,9 @@ def create_app(test_config: dict | None = None) -> Flask:
     if os.environ.get("SEED_DEMO") == "1" and not test_config:
         from seed_demo import seed
         seed(app.config["DATABASE"])
+    if not test_config:
+        from cleanup import clean
+        clean(app.config["DATABASE"], app.config["UPLOAD_DIR"])      # drop orphan/original photos and old log rows (see cleanup.py)
     app.teardown_appcontext(close_db)
 
     @app.errorhandler(BadInput)
