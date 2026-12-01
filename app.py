@@ -2,8 +2,10 @@
 from __future__ import annotations
 import hmac, json, math, os, re, secrets, time, unicodedata, uuid
 from datetime import datetime
+from collections import deque
 from functools import wraps
 from urllib.parse import urlparse
+from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.security import check_password_hash, generate_password_hash
 from flask import (Flask, abort, flash, jsonify, redirect, render_template, request, send_from_directory, session, url_for)
 from db import close_db, get_db, init_db
@@ -120,22 +122,34 @@ def create_app(test_config: dict | None = None) -> Flask:
                       SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax",
                       SESSION_COOKIE_SECURE=bool(os.environ.get("RENDER")), PIN_HASH_METHOD="scrypt")
     os.makedirs(app.config["UPLOAD_DIR"], exist_ok=True)
+    if os.environ.get("RENDER") and not test_config:
+        app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1)   # behind Render's proxy: see the real client IP (needed for rate limits)
     if os.environ.get("SECRET_KEY"):
         app.secret_key = os.environ["SECRET_KEY"]
     else:
         keyfile = os.path.join(data_dir, "secret.key")
         if not os.path.exists(keyfile):
-            open(keyfile, "w").write(secrets.token_hex(32))
-        app.secret_key = open(keyfile).read()
+            with open(keyfile, "w") as fh:
+                fh.write(secrets.token_hex(32))
+        with open(keyfile) as fh:
+            app.secret_key = fh.read()
     if test_config:
         app.config.update(test_config)
+    app.config.setdefault("SMALL_BODY_LIMIT", 64 * 1024)        # every POST except the photo upload
+    app.config.setdefault("ENHANCE_PER_HOUR", 20)               # photo improvements per artisan per hour
+    app.config.setdefault("PERIODIC_CLEANUP", not test_config)
+    app.config.setdefault("CLEANUP_INTERVAL", 3600)             # seconds between background clean-ups
+    app.config.setdefault("RATE_LIMIT", not test_config)
     init_db(app.config["DATABASE"])
     if os.environ.get("SEED_DEMO") == "1" and not test_config:
         from seed_demo import seed
         seed(app.config["DATABASE"])
     if not test_config:
         from cleanup import clean
-        clean(app.config["DATABASE"], app.config["UPLOAD_DIR"])      # drop orphan/original photos and old log rows (see cleanup.py)
+        try:
+            clean(app.config["DATABASE"], app.config["UPLOAD_DIR"])  # drop orphan/original photos and old log rows (see cleanup.py)
+        except Exception:                                            # e.g. a full disk: the app must still boot so it can recover
+            app.logger.exception("startup cleanup failed")
     app.teardown_appcontext(close_db)
 
     @app.errorhandler(BadInput)
@@ -144,8 +158,55 @@ def create_app(test_config: dict | None = None) -> Flask:
 
     @app.errorhandler(413)
     def too_large(e):
+        if request.endpoint != "api_enhance":
+            return jsonify(error="That request is too large."), 413
         mb = app.config["MAX_CONTENT_LENGTH"] // (1024 * 1024)
         return jsonify(error=f"That file is too large (the limit is {mb} MB). Please choose a smaller photo."), 413
+
+    @app.before_request
+    def small_bodies():
+        """Only the photo upload may be big. Every other POST is a few fields, so a huge body is refused before it is read."""
+        if request.method == "POST" and request.endpoint != "api_enhance":
+            limit = app.config["SMALL_BODY_LIMIT"]
+            if (request.content_length or 0) > limit:
+                abort(413)
+            try:
+                request.max_content_length = limit      # also stops bodies that do not declare a length (Flask 3.1+)
+            except AttributeError:
+                pass
+
+    cleanup_state = {"last": time.time()}
+
+    @app.before_request
+    def periodic_cleanup():
+        """Run the clean-up about once an hour, so a long-running (paid) instance does not pile up orphan photos and log rows."""
+        if app.config["PERIODIC_CLEANUP"] and time.time() - cleanup_state["last"] >= app.config["CLEANUP_INTERVAL"]:
+            cleanup_state["last"] = time.time()
+            try:
+                from cleanup import clean
+                clean(app.config["DATABASE"], app.config["UPLOAD_DIR"], vacuum=False)   # no VACUUM: it needs spare disk and locks the database
+            except Exception:
+                app.logger.exception("periodic cleanup failed")
+
+    hits: dict[str, deque] = {}
+
+    def throttled(bucket, limit, window=600):
+        """True if this client address already made `limit` requests to `bucket` in the last `window` seconds."""
+        if not app.config["RATE_LIMIT"]:
+            return False
+        now = time.time()
+        if len(hits) > 5000:                          # keep memory bounded if someone sprays addresses
+            for k in [k for k, q in hits.items() if not q or now - q[-1] > window]:
+                hits.pop(k, None)
+        q = hits.setdefault(f"{bucket}:{request.remote_addr}", deque())
+        while q and now - q[0] > window:
+            q.popleft()
+        if len(q) >= limit:
+            return True
+        q.append(now)
+        return False
+
+    TOO_MANY = ("Too many requests. Please wait a few minutes and try again.", 429)
 
     @app.before_request
     def same_origin_only():
@@ -236,11 +297,21 @@ def create_app(test_config: dict | None = None) -> Flask:
 
     @app.post("/register")
     def register():
+        if throttled("register", 10):
+            return TOO_MANY
         f = request.form
-        name, phone = f.get("name", "").strip(), clean_phone(f.get("phone", ""))
+        phone = clean_phone(f.get("phone", ""))
         pin = ascii_digits(f.get("pin", "")).strip()
         # keep what was typed (never the PIN) so a validation message does not wipe the whole form
         session["reg_form"] = {k: f.get(k, "")[:100] for k in ("name", "phone", "state", "district", "craft", "group_name", "language")}
+        try:
+            name = text(f.get("name"), "Name", 100)
+            state, district = text(f.get("state"), "State", 100), text(f.get("district"), "District", 100) or ""
+            craft, group_name = text(f.get("craft"), "Craft", 100), text(f.get("group_name"), "Group name", 100) or ""
+            language = text(f.get("language"), "Language", 20) or "hi-IN"
+        except BadInput as e:
+            flash(str(e))
+            return redirect(url_for("index"))
         if not name or len(phone) != 10 or not f.get("consent"):
             flash("Please enter your name, a 10-digit mobile number and tick the consent box.")
             return redirect(url_for("index"))
@@ -252,7 +323,7 @@ def create_app(test_config: dict | None = None) -> Flask:
             flash("This number is already registered. Please sign in.")
             return redirect(url_for("index"))
         cur = db.execute("INSERT INTO artisans(name,phone,language,state,district,craft,group_name,consent,pin_hash) VALUES(?,?,?,?,?,?,?,1,?)",
-                         (name, phone, f.get("language", "hi-IN"), f.get("state"), f.get("district", "").strip(), f.get("craft"), f.get("group_name", "").strip(),
+                         (name, phone, language, state, district, craft, group_name,
                           generate_password_hash(pin, method=app.config["PIN_HASH_METHOD"])))
         db.commit()
         session.pop("reg_form", None)
@@ -301,6 +372,10 @@ def create_app(test_config: dict | None = None) -> Flask:
         ext = os.path.splitext(file.filename)[1].lower()
         if ext not in {".jpg", ".jpeg", ".png", ".webp"}:
             return jsonify(error="Use a JPG, PNG or WebP photo."), 400
+        n = get_db().execute("SELECT COUNT(*) FROM events WHERE artisan_id=? AND kind='enhance' AND created_at > datetime('now','-1 hour')",
+                             (session["aid"],)).fetchone()[0]
+        if n >= app.config["ENHANCE_PER_HOUR"]:
+            return jsonify(error="Too many photos in the last hour. Please try again a little later."), 429
         uid = uuid.uuid4().hex
         src, dst = f"{uid}_orig{ext}", f"{uid}_enh.jpg"
         sp, dp = os.path.join(app.config["UPLOAD_DIR"], src), os.path.join(app.config["UPLOAD_DIR"], dst)
@@ -388,9 +463,14 @@ def create_app(test_config: dict | None = None) -> Flask:
             original_image,enhanced_image,metrics_json,price_low,price_high,price_set,price_label,price_confidence,session_seconds)
             VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                          (me["id"], title_en, title_hi, desc_en, desc_hi, resolve_category({"item": a["item"], "category": a["category"]}, me),
-                          a["item"], a["material"], a["color"], a["technique"], a["dimensions"], d.get("original_image") or None,
+                          a["item"], a["material"], a["color"], a["technique"], a["dimensions"], None,
                           d.get("enhanced_image") or None, metrics_json, p_low, p_high, p_set, p_label, p_conf, secs))
         db.commit()
+        if d.get("original_image"):                      # no page shows the original, so free the space now (not at the next restart)
+            try:
+                os.remove(os.path.join(app.config["UPLOAD_DIR"], d["original_image"]))
+            except OSError:
+                pass
         log("publish", str(cur.lastrowid))
         return jsonify(id=cur.lastrowid, url=url_for("product_public", pid=cur.lastrowid))
 
@@ -414,6 +494,8 @@ def create_app(test_config: dict | None = None) -> Flask:
 
     @app.post("/p/<int:pid>/enquire")
     def enquire(pid):
+        if throttled("enquire", 20):
+            return TOO_MANY
         db = get_db()
         db.execute("SELECT 1 FROM products WHERE id=?", (pid,)).fetchone() or abort(404)
         f = request.form
@@ -460,14 +542,27 @@ def create_app(test_config: dict | None = None) -> Flask:
     @app.route("/buyers/register", methods=["GET", "POST"])
     def buyer_register():
         if request.method == "POST":
+            if throttled("buyer_register", 10):
+                return TOO_MANY
             f = request.form
-            if not f.get("name", "").strip() or not f.get("contact", "").strip():
+            try:
+                name, contact = text(f.get("name"), "Name", 100), text(f.get("contact"), "Contact", 100)
+                org, btype = text(f.get("org"), "Organisation", 150) or "", text(f.get("buyer_type"), "Buyer type", 50)
+                regions = text(f.get("regions", "All India"), "Regions", 200) or ""
+                min_order = text(f.get("min_order"), "Minimum order", 50) or ""
+                cats = f.getlist("categories")
+                if len(cats) > 30:
+                    raise BadInput("Too many categories selected.")
+                cats = [text(c, "Category", 50) or "" for c in cats]
+            except BadInput as e:
+                flash(str(e))
+                return redirect(url_for("buyer_register"))
+            if not name or not contact:
                 flash("Name and contact are required.")
                 return redirect(url_for("buyer_register"))
             db = get_db()
             db.execute("INSERT INTO buyers(name,org,buyer_type,categories,regions,min_order,contact,verified,is_demo) VALUES(?,?,?,?,?,?,?,0,0)",
-                       (f["name"].strip(), f.get("org", "").strip(), f.get("buyer_type"), ",".join(f.getlist("categories")),
-                        f.get("regions", "All India").strip(), f.get("min_order", "").strip(), f["contact"].strip()))
+                       (name, org, btype, ",".join(cats), regions, min_order, contact))
             db.commit()
             flash("Registered. Your profile is shown as 'Unverified' until the KalaSetu team checks it.")
             return redirect(url_for("buyer_register"))

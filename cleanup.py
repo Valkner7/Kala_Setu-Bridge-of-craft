@@ -7,7 +7,7 @@ Runs at start-up (see create_app) and can be run by hand:  python cleanup.py [da
 import os, sys, time, sqlite3
 
 
-def clean(db_path, upload_dir, max_age_hours=24, keep_event_days=90, drop_originals=True):
+def clean(db_path, upload_dir, max_age_hours=24, keep_event_days=90, drop_originals=True, vacuum=True):
     freed = {"orphans": 0, "originals": 0, "events": 0, "bytes": 0}
     con = sqlite3.connect(db_path)
     try:
@@ -29,7 +29,11 @@ def clean(db_path, upload_dir, max_age_hours=24, keep_event_days=90, drop_origin
                 freed["orphans"] += 1
         freed["events"] = con.execute("DELETE FROM events WHERE created_at < datetime('now', ?)", (f"-{keep_event_days} days",)).rowcount
         con.commit()
-        con.execute("VACUUM")
+        if vacuum:
+            try:
+                con.execute("VACUUM")            # needs spare disk about the size of the database
+            except sqlite3.Error:
+                freed["vacuum_failed"] = True    # the deletions above already happened; do not fail the whole run
     finally:
         con.close()
     return freed
