@@ -16,4 +16,9 @@
 <a class="lang" href="/ui/{{ 'hi' if ui=='en' else 'en' }}">{{ 'हिन्दी' if ui=='en' else 'English' }}</a></div></header>
 <main>{% for m in get_flashed_messages() %}<div class="flash" role="status">{{ m }}</div>{% endfor %}{% block body %}{% endblock %}</main>
 <footer>KalaSetu prototype · Suggested prices are guidance, not verified market prices · Demo data is labelled DEMO.</footer>
+<script>/* count numbers up from 0 once, when they scroll into view; skipped if the visitor prefers reduced motion */
+(function(){var els=document.querySelectorAll('[data-count]');if(!els.length||matchMedia('(prefers-reduced-motion: reduce)').matches||!('IntersectionObserver' in window))return;
+var run=function(el){var end=parseFloat(el.dataset.count),dec=(el.dataset.count.split('.')[1]||'').length,t0=null;if(!isFinite(end)||end===0)return;
+var step=function(t){t0=t0||t;var k=Math.min(1,(t-t0)/900),e=1-Math.pow(1-k,3);el.textContent=(end*e).toFixed(dec);if(k<1)requestAnimationFrame(step);};requestAnimationFrame(step);};
+var io=new IntersectionObserver(function(es){es.forEach(function(x){if(x.isIntersecting){run(x.target);io.unobserve(x.target);}});});els.forEach(function(el){io.observe(el);});})();</script>
 {% block script %}{% endblock %}</body></html>

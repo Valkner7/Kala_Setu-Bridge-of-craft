@@ -13,7 +13,7 @@
       if (k === 1 && f.size < 3e6) return f; const c = document.createElement('canvas'); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
       c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height); const blob = await new Promise(ok => c.toBlob(ok, 'image/jpeg', 0.9));
       return blob ? new File([blob], 'photo.jpg', {type: 'image/jpeg'}) : f; } catch (_) { return f; } };     // unreadable here (e.g. HEIC): send the original
-  const busy = (b, on) => { b.disabled = on; };
+  const busy = (b, on) => { b.disabled = on; b.classList.toggle('busy', on); };
 
   // 1 photo
   $('photo').onchange = e => { const f = e.target.files[0]; if (f) { $('imgBefore').src = URL.createObjectURL(f); } };

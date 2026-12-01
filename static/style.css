@@ -92,4 +92,30 @@ th{font-size:.72rem;font-weight:600;color:var(--mute);text-transform:uppercase;l
 footer{max-width:1040px;margin:auto;padding:22px 20px 34px;color:var(--mute);font-size:.8rem;text-align:center;border-top:1px solid var(--line)}
 
 @media (max-width:560px){.bar{padding:8px 14px;gap:4px 10px;flex-wrap:wrap}.brand small{display:none}.lang{margin-left:auto}nav{order:3;width:100%;margin-left:0}main{padding:18px 14px 48px}.card{padding:16px}}
+/* motion: transform + opacity only (cheap on phones). Everything below is switched off by the reduced-motion rule at the end. */
+@keyframes fadeUp{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+@keyframes fadeIn{from{opacity:0}to{opacity:1}}
+@keyframes dropIn{from{opacity:0;transform:translateY(-10px)}to{opacity:1;transform:none}}
+@keyframes pop{0%{opacity:0;transform:scale(.88)}70%{transform:scale(1.04)}100%{opacity:1;transform:none}}
+@keyframes spin{to{transform:rotate(360deg)}}
+@keyframes weave{to{background-position:40px 0}}
+@keyframes float{0%,100%{transform:translateY(0)}50%{transform:translateY(-5px)}}
+main{animation:fadeIn .35s ease-out}
+.flash{animation:dropIn .4s ease-out}
+.hero .eyebrow,.hero h1,.hero .lead{animation:fadeUp .6s cubic-bezier(.2,.7,.2,1) backwards}
+.hero h1{animation-delay:.08s}.hero .lead{animation-delay:.16s}
+.flow li{animation:pop .5s cubic-bezier(.2,.7,.2,1) backwards}
+.flow li:nth-child(1){animation-delay:.3s}.flow li:nth-child(2){animation-delay:.4s}.flow li:nth-child(3){animation-delay:.5s}.flow li:nth-child(4){animation-delay:.6s}
+.grid>*{animation:fadeUp .5s cubic-bezier(.2,.7,.2,1) backwards}
+.grid>*:nth-child(2){animation-delay:.06s}.grid>*:nth-child(3){animation-delay:.12s}.grid>*:nth-child(4){animation-delay:.18s}
+.grid>*:nth-child(5){animation-delay:.24s}.grid>*:nth-child(6){animation-delay:.3s}.grid>*:nth-child(n+7){animation-delay:.36s}
+#s1,#s2,#s3,#s4,#enhOut,#catOut,#priceOut{animation:fadeUp .4s ease-out}          /* a step or result block fades in each time it is shown */
+header.site::after{background-size:40px 100%;animation:weave 6s linear infinite}   /* the woven stripe under the header drifts slowly */
+.brand .logo{transition:transform .25s cubic-bezier(.3,1.6,.5,1)}.brand:hover .logo{transform:rotate(-8deg) scale(1.1)}
+.pcard .thumb{transition:transform .35s ease}.pcard:hover .thumb{transform:scale(1.03)}
+.btn{transition:background .15s,transform .15s,box-shadow .15s}.btn:hover:not([disabled]){transform:translateY(-1px);box-shadow:0 8px 16px -10px rgba(15,92,99,.55)}.btn:active{transform:translateY(1px)}
+.btn.busy::after{content:"";display:inline-block;width:.9em;height:.9em;margin-left:8px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:spin .7s linear infinite;vertical-align:-2px}
+.big-mic:not(.rec){animation:float 3.2s ease-in-out infinite}
+.steps i{transition:background .3s,transform .3s}.steps i.on{transform:scaleY(1.35)}
+.compare img{animation:fadeIn .5s ease-out}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
