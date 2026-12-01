@@ -546,12 +546,14 @@ def create_app(test_config: dict | None = None) -> Flask:
     def metrics():
         db = get_db()
         q = lambda s: db.execute(s).fetchone()[0]
-        m = {"artisans": q("SELECT COUNT(*) FROM artisans"), "listings": q("SELECT COUNT(*) FROM products"),
-             "enquiries": q("SELECT COUNT(*) FROM enquiries"),
-             "avg_minutes": q("SELECT ROUND(AVG(session_seconds)/60.0,1) FROM products WHERE session_seconds>0"),
-             "with_enh": q("SELECT COUNT(*) FROM products WHERE enhanced_image IS NOT NULL AND enhanced_image!=''"),
-             "priced": q("SELECT COUNT(*) FROM products WHERE price_set IS NOT NULL"),
-             "active_artisans": q("SELECT COUNT(DISTINCT artisan_id) FROM products"),
+        from seed_demo import DEMO_PHONE                      # the fictional demo artisan must not inflate the real numbers
+        real = f"artisan_id NOT IN (SELECT id FROM artisans WHERE phone='{DEMO_PHONE}')"
+        m = {"artisans": q(f"SELECT COUNT(*) FROM artisans WHERE phone!='{DEMO_PHONE}'"), "listings": q(f"SELECT COUNT(*) FROM products WHERE {real}"),
+             "enquiries": q(f"SELECT COUNT(*) FROM enquiries WHERE product_id IN (SELECT id FROM products WHERE {real})"),
+             "avg_minutes": q(f"SELECT ROUND(AVG(session_seconds)/60.0,1) FROM products WHERE session_seconds>0 AND {real}"),
+             "with_enh": q(f"SELECT COUNT(*) FROM products WHERE enhanced_image IS NOT NULL AND enhanced_image!='' AND {real}"),
+             "priced": q(f"SELECT COUNT(*) FROM products WHERE price_set IS NOT NULL AND {real}"),
+             "active_artisans": q(f"SELECT COUNT(DISTINCT artisan_id) FROM products WHERE {real}"),
              "buyers_total": q("SELECT COUNT(*) FROM buyers WHERE is_demo=0"), "buyers_verified": q("SELECT COUNT(*) FROM buyers WHERE verified=1 AND is_demo=0")}
         return render_template("metrics.html", m=m)
 

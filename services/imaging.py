@@ -19,6 +19,9 @@ BG_COLORS = {"white": (255, 255, 255), "ivory": (250, 246, 238)}
 
 def load_image(path: str, max_side: int = 2000) -> np.ndarray:
     img = Image.open(path)
+    # A tiny PNG can describe a huge picture and fill the server's memory when decoded. JPEGs are decoded at reduced size (draft), so they can be bigger.
+    if img.width * img.height > (150_000_000 if img.format == "JPEG" else 40_000_000):
+        raise ValueError("image has too many pixels")
     if img.format == "JPEG":
         img.draft("RGB", (max_side, max_side))      # JPEG can be decoded at 1/2, 1/4 or 1/8 size, so a 48 MP phone photo never fills memory
     img = ImageOps.exif_transpose(img).convert("RGB")

@@ -21,3 +21,11 @@ def test_registration_error_keeps_what_was_typed(client):
     client.post("/register", data={"name": "Asha", "phone": "9876543210", "pin": "12", "state": "Punjab", "district": "Ropar", "craft": "pottery"})
     page = client.get("/").get_data(as_text=True)
     assert 'value="Asha"' in page and 'value="Ropar"' in page and "9876543210" in page and "12" not in page.split('name="pin"')[1][:120]
+
+
+def test_tiny_png_with_huge_dimensions_is_refused_before_decoding(tmp_path):
+    import pytest
+    p = tmp_path / "bomb.png"
+    Image.new("L", (9000, 7000), 200).save(p, "PNG")          # a few KB on disk, 63 million pixels
+    with pytest.raises(ValueError):
+        imaging.load_image(str(p))
