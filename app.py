@@ -263,7 +263,7 @@ def create_app(test_config: dict | None = None) -> Flask:
         return who["craft"] if who else None
 
     def log(kind, detail="", aid=None):
-        get_db().execute("INSERT INTO events(artisan_id,kind,detail) VALUES(?,?,?)", (aid or session.get("aid"), kind, detail))
+        get_db().execute("INSERT INTO events(artisan_id,kind,detail) VALUES(?,?,?)", (session.get("aid") if aid is None else aid, kind, detail))
         get_db().commit()
 
     @app.context_processor
@@ -409,8 +409,6 @@ def create_app(test_config: dict | None = None) -> Flask:
         facts["story"] = text(d.get("story"), "Story", 1000) or ""
         me = current_artisan()
         listing = cataloger.build_listing(facts, dict(me))
-        if d.get("polish"):
-            listing = cataloger.llm_polish(listing, facts)
         log("catalog", listing["method"])
         return jsonify(fields=facts, listing=listing)
 

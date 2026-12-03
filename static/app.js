@@ -13,6 +13,7 @@
       if (k === 1 && f.size < 3e6) return f; const c = document.createElement('canvas'); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
       c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height); const blob = await new Promise(ok => c.toBlob(ok, 'image/jpeg', 0.9));
       return blob ? new File([blob], 'photo.jpg', {type: 'image/jpeg'}) : f; } catch (_) { return f; } };     // unreadable here (e.g. HEIC): send the original
+  const notes = (el, arr) => { el.textContent = ''; arr.forEach(t => { const d = document.createElement('div'); d.className = 'warnbox'; d.textContent = t; el.appendChild(d); }); };
   const busy = (b, on) => { b.disabled = on; b.classList.toggle('busy', on); };
 
   // 1 photo
@@ -21,7 +22,7 @@
     const f = $('photo').files[0]; if (!f) return alert('Please choose a photo first.');
     busy(e.target, true); e.target.textContent = 'Working…';
     try { const fd = new FormData(); fd.append('photo', await shrink(f)); fd.append('bg', $('bg').value); const j = await post('/api/enhance', fd, true); S.enh = j; $('imgAfter').src = j.enhanced_url; $('enhOut').classList.remove('hide');
-      $('enhWarn').innerHTML = j.warnings.map(w => `<div class="warnbox">${w}</div>`).join('');
+      notes($('enhWarn'), j.warnings);
       $('enhMetrics').textContent = `Brightness ${j.before.brightness} → ${j.after.brightness} · background ${j.background_removed ? 'removed' : 'kept'}`;
       $('to2').disabled = false;
     } catch (err) { alert(err.message); }
@@ -42,7 +43,7 @@
   const fill = d => { S.fields = d.fields; S.listing = d.listing;
     FK.forEach(k => $('f_' + k).value = d.fields[k] || ''); $('t_en').value = d.listing.title_en; $('t_hi').value = d.listing.title_hi;
     $('d_en').value = d.listing.desc_en; $('d_hi').value = d.listing.desc_hi;
-    $('missing').innerHTML = d.listing.missing.map(m => `<div class="warnbox">${m}</div>`).join('');
+    notes($('missing'), d.listing.missing);
     if (d.fields.material_cost) $('p_mat').value = d.fields.material_cost; if (d.fields.labour_hours) $('p_hrs').value = d.fields.labour_hours;
     if (d.fields.asking_price) S.asking = d.fields.asking_price;
     $('hrsNote').textContent = d.fields.hours_from_days_assumption ? 'Hours were estimated from days at 6 working hours/day. Please correct if needed.' : '';
@@ -53,7 +54,7 @@
   $('btnRegen').onclick = async () => { const fields = {}; FK.forEach(k => fields[k] = $('f_' + k).value);
     try { const d = await post('/api/catalog', {fields, story: $('story').value});
       S.fields = {...S.fields, ...fields}; $('t_en').value = d.listing.title_en; $('t_hi').value = d.listing.title_hi; $('d_en').value = d.listing.desc_en; $('d_hi').value = d.listing.desc_hi;
-      $('missing').innerHTML = d.listing.missing.map(m => `<div class="warnbox">${m}</div>`).join(''); } catch (err) { alert(err.message); } };
+      notes($('missing'), d.listing.missing); } catch (err) { alert(err.message); } };
   $('to3').onclick = () => { FK.forEach(k => S.fields[k] = $('f_' + k).value || null); show(3); };
 
   // 3 price
@@ -63,7 +64,7 @@
       const j = await post('/api/price', {item: S.fields.item, category: cat, material_cost: $('p_mat').value, labour_hours: $('p_hrs').value, labour_rate: $('p_rate').value, margin_pct: $('p_margin').value});
       S.price = j; $('pLabel').textContent = j.label; $('pFloor').textContent = inr(j.cost_floor); $('pRange').textContent = `${inr(j.retail.low)} – ${inr(j.retail.high)} (suggested ${inr(j.retail.suggested)})`;
       $('pWhole').textContent = inr(j.wholesale_suggested); $('pConf').textContent = 'Confidence: ' + j.confidence;
-      $('pNotes').innerHTML = j.notes.map(n => `<div class="warnbox">${n}</div>`).join('');
+      notes($('pNotes'), j.notes);
       $('p_final').value = S.asking || j.retail.suggested; $('priceOut').classList.remove('hide');
     } catch (err) { alert(err.message); } busy(e.target, false); };
   $('to4').onclick = () => { if (!$('p_final').value) return alert('Please enter your selling price.');

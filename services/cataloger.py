@@ -3,17 +3,10 @@
 Pipeline: browser speech-to-text (Web Speech API, regional language) -> rule-based
 attribute extraction (services.lexicon) -> bilingual (English + Hindi) listing text
 built from verified templates -> list of missing details the artisan should confirm.
-
-Optional: if ANTHROPIC_API_KEY is set, `llm_polish` asks a Claude model to rewrite the
-English/Hindi copy more fluently using ONLY the extracted facts. If it is absent or
-fails, the deterministic template output is used unchanged.
 """
 from __future__ import annotations
-import json
-import os
 import re
 import unicodedata
-import urllib.request
 from . import lexicon as L
 
 
@@ -262,27 +255,3 @@ def build_listing(f: dict, artisan: dict) -> dict:
     if not f.get("material_cost") and not f.get("asking_price"): missing.append("Material cost or your asking price (for the price assistant)?")
     return {"title_en": title_en, "title_hi": title_hi, "desc_en": " ".join(en), "desc_hi": " ".join(hi),
             "tags": tags, "missing": missing, "method": "template"}
-
-
-def llm_polish(listing: dict, facts: dict) -> dict:
-    """Optional: polish copy with a Claude model. Uses only supplied facts. Falls back silently."""
-    key = os.environ.get("ANTHROPIC_API_KEY")
-    if not key:
-        return listing
-    prompt = ("Rewrite this handicraft product listing in fluent, warm, honest English and Hindi. Use ONLY these facts; "
-              "do not add materials, claims, awards or origin details not present. Return JSON with keys "
-              "title_en,title_hi,desc_en,desc_hi.\nFACTS: " + json.dumps(facts, ensure_ascii=False) +
-              "\nDRAFT: " + json.dumps({k: listing[k] for k in ("title_en", "title_hi", "desc_en", "desc_hi")}, ensure_ascii=False))
-    body = json.dumps({"model": os.environ.get("ANTHROPIC_MODEL", "claude-sonnet-5-5"), "max_tokens": 1000,
-                       "messages": [{"role": "user", "content": prompt}]}).encode()
-    req = urllib.request.Request("https://api.anthropic.com/v1/messages", body, {
-        "content-type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01"})
-    try:
-        with urllib.request.urlopen(req, timeout=20) as r:
-            txt = "".join(b.get("text", "") for b in json.load(r)["content"])
-        data = json.loads(re.search(r"\{.*\}", txt, re.S).group(0))
-        if all(isinstance(data.get(k), str) and data[k] for k in ("title_en", "title_hi", "desc_en", "desc_hi")):
-            return {**listing, **{k: data[k] for k in ("title_en", "title_hi", "desc_en", "desc_hi")}, "method": "template+llm"}
-    except Exception:
-        pass
-    return listing

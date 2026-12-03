@@ -18,7 +18,6 @@ python -m pytest -q tests    # full automated test suite
 | `KALASETU_ADMIN_KEY` | Enables the `/admin/...` routes below. Without it they all return 403. |
 | `DATA_DIR` | Folder for the database and uploads. Point it at a persistent disk when deployed. |
 | `SEED_DEMO=1` | Loads flagged DEMO buyers and comparables on start. |
-| `ANTHROPIC_API_KEY` | Optional LLM copy-polish pass (untested without a key; falls back to templates). |
 
 ## Admin actions (need `KALASETU_ADMIN_KEY`)
 ```bash
