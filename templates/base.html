@@ -1,13 +1,13 @@
 {%- macro nl(href, label) %}<a href="{{ href }}"{% if request.path == href %} class="on" aria-current="page"{% endif %}>{{ label }}</a>{% endmacro -%}
 {%- set pt %}{% block title %}{% endblock %}{% endset -%}
 <!doctype html><html lang="{{ 'hi' if ui=='hi' else 'en' }}"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#FBF8F3">
+<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#FFFBF4">
 <title>{{ (pt|trim ~ ' · ') if pt|trim }}KalaSetu</title>
 <meta name="description" content="KalaSetu helps artisans create a bilingual catalogue, set a fair price and reach buyers.">
 {% block meta %}<meta property="og:site_name" content="KalaSetu"><meta property="og:type" content="website"><meta property="og:title" content="KalaSetu · {{ T.tagline }}"><meta property="og:description" content="Speak about your product in your language. KalaSetu cleans the photo, writes a Hindi + English listing and suggests a fair price.">{% endblock %}
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%230F5C63'/%3E%3Cpath d='M6 22h20M8 22c0-6 3.6-10 8-10s8 4 8 10M12 22v-4M16 22v-6M20 22v-4' fill='none' stroke='%23FAF6EE' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600&family=Inter:wght@400;500;600&family=Noto+Sans+Devanagari:wght@400;500;600&family=Noto+Serif+Devanagari:wght@500;600&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600&family=Nunito:wght@400;600;700;800&family=Noto+Sans+Devanagari:wght@400;600;700&family=Noto+Serif+Devanagari:wght@500;600&display=swap">
 <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}"></head><body>
 <header class="site"><div class="bar"><a class="brand" href="/" aria-label="KalaSetu home">
 <svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#0F5C63"/><path d="M6 22h20M8 22c0-6 3.6-10 8-10s8 4 8 10M12 22v-4M16 22v-6M20 22v-4" fill="none" stroke="#FAF6EE" stroke-width="2" stroke-linecap="round"/></svg>
